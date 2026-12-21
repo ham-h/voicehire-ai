@@ -1,0 +1,404 @@
+@page "/interview/{SessionId:guid}"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits OwningComponentBase
+@inject IJSRuntime JS
+@inject NavigationManager Navigation
+@inject IInterviewEvents Events
+@inject IRealtimeCallMonitor Monitor
+@inject ILogger<InterviewRoom> Logger
+
+<PageTitle>Interview room</PageTitle>
+
+@if (session is null)
+{
+    <p><em>@(notFound ? "Interview not found." : "Loading…")</em></p>
+    return;
+}
+
+<div class="interview-room">
+    <header class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h1 class="h4 mb-0">@session.Template.Title</h1>
+            <small class="text-body-secondary">
+                @if (questionNumber > 0) { <text>Question @questionNumber of up to @session.Template.MaxQuestions · @category</text> }
+                else { <text>Up to @session.Template.MaxQuestions questions · @session.Template.MaxDurationMinutes minutes</text> }
+            </small>
+        </div>
+        <span class="badge @StatusBadge">@StatusText</span>
+    </header>
+
+    @if (error is not null)
+    {
+        <div class="alert alert-danger">
+            @error
+            @if (micError)
+            {
+                <div class="mt-2"><button class="btn btn-sm btn-outline-dark" disabled="@(!consent)" @onclick="StartTextAsync">Use text chat instead</button></div>
+            }
+        </div>
+    }
+
+    @if (state == RoomState.Ready)
+    {
+        <div class="card mb-3">
+            <div class="card-body">
+                <h2 class="h6">Before you start</h2>
+                <ul class="small mb-3">
+                    <li><strong>Voice:</strong> the interviewer speaks and listens. You can interrupt it, or ask it to clarify or repeat a question. Needs a microphone.</li>
+                    <li><strong>Text chat:</strong> the same interview, typed. Use it if you have no microphone.</li>
+                    <li>Take your time. Pauses are fine.</li>
+                    <li>Your answers are stored as text for assessment. Audio is not recorded.</li>
+                    <li>Scores are coaching feedback, not a hiring decision, and a person can review them.</li>
+                </ul>
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="consent" @bind="consent" />
+                    <label class="form-check-label" for="consent">I agree to my answers being stored and assessed.</label>
+                </div>
+                @if (!session.HasStarted || session.Mode == InterviewMode.Voice)
+                {
+                    <button class="btn btn-primary" disabled="@(!consent)" @onclick="StartAsync">
+                        @(session.HasStarted ? "Resume voice interview" : "Start voice interview")
+                    </button>
+                }
+                @if (!session.HasStarted || session.Mode == InterviewMode.Text)
+                {
+                    <button class="btn @(session.HasStarted ? "btn-primary" : "btn-outline-primary ms-2")" disabled="@(!consent)" @onclick="StartTextAsync">
+                        @(session.HasStarted ? "Resume text chat" : "Use text chat (no microphone)")
+                    </button>
+                }
+            </div>
+        </div>
+    }
+
+    @if (textMode && state != RoomState.Ready)
+    {
+        <div class="chat">
+            <div class="chat-log" aria-live="polite">
+                @* column-reverse keeps the newest message in view without any JavaScript *@
+                @if (sending)
+                {
+                    var waited = (int)(DateTime.UtcNow - waitStarted).TotalSeconds;
+                    <div class="chat-msg chat-interviewer chat-typing">
+                        Interviewer is typing…
+                        @if (waited >= 8)
+                        {
+                            <span class="d-block small">The AI service is busy, still trying (@(waited)s). This can take up to a minute.</span>
+                        }
+                    </div>
+                }
+                @foreach (var m in chatMessages.AsEnumerable().Reverse())
+                {
+                    <div class="chat-msg @(m.Speaker == Speaker.Candidate ? "chat-candidate" : "chat-interviewer")">@m.Text</div>
+                }
+            </div>
+
+            @if (state == RoomState.Ended)
+            {
+                <div class="d-flex align-items-center gap-2">
+                    <span class="text-body-secondary">The interview has ended.</span>
+                    <a class="btn btn-primary ms-auto" href="interview/@SessionId/report">View report</a>
+                </div>
+            }
+            else
+            {
+                <textarea class="form-control" rows="4" placeholder="Type your answer. Code is welcome. Ctrl+Enter to send."
+                          maxlength="@TextInterviewService.MaxMessageLength" disabled="@sending"
+                          @bind="draftMessage" @bind:event="oninput" @onkeydown="OnChatKeyDownAsync"></textarea>
+                <div class="controls mt-2">
+                    <button class="btn btn-primary" disabled="@(sending || string.IsNullOrWhiteSpace(draftMessage))" @onclick="SendTextAsync">Send</button>
+                    <button class="btn btn-danger ms-auto" disabled="@sending" @onclick="EndAsync">End interview</button>
+                </div>
+            }
+        </div>
+    }
+
+    <div class="stage @(state == RoomState.Ready || textMode ? "d-none" : "")">
+        <div class="speakers">
+            <div class="speaker @(interviewerSpeaking ? "speaking" : "")">
+                <div class="avatar">AI</div>
+                <div>Interviewer</div>
+            </div>
+            <div class="speaker @(candidateSpeaking ? "speaking" : "")">
+                <canvas class="mic-meter" width="160" height="48" @ref="meterCanvas"></canvas>
+                <div>You @(muted ? "(muted)" : "")</div>
+            </div>
+        </div>
+
+        @* Captions are rendered by voice.js; Blazor never touches this element's children. *@
+        <div class="captions" @ref="captionsEl" aria-live="polite"></div>
+
+        <div class="controls">
+            <button class="btn btn-outline-secondary" disabled="@(state != RoomState.Live)" @onclick="ToggleMuteAsync">@(muted ? "Unmute" : "Mute")</button>
+            <button class="btn btn-outline-secondary" disabled="@(state != RoomState.Live)" @onclick="RepeatAsync">Repeat question</button>
+            @if (state == RoomState.ConnectionLost)
+            {
+                <button class="btn btn-warning" @onclick="ReconnectAsync">Reconnect</button>
+            }
+            <button class="btn btn-danger ms-auto" disabled="@(state is RoomState.Ended or RoomState.Ready)" @onclick="EndAsync">End interview</button>
+        </div>
+    </div>
+
+    <audio @ref="audioEl" autoplay></audio>
+</div>
+
+@code {
+    [Parameter] public Guid SessionId { get; set; }
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = null!;
+
+    private enum RoomState { Ready, Connecting, Live, ConnectionLost, Ended }
+
+    private InterviewSession? session;
+    private bool notFound;
+    private RoomState state = RoomState.Ready;
+    private bool consent;
+    private bool muted;
+    private bool interviewerSpeaking;
+    private bool candidateSpeaking;
+    private int questionNumber;
+    private string? category;
+    private string? error;
+    private string userId = "";
+
+    private bool textMode;
+    private bool micError;
+    private bool sending;
+    private DateTime waitStarted;
+    private string? draftMessage;
+    private IReadOnlyList<ChatMessage> chatMessages = [];
+
+    private ElementReference audioEl;
+    private ElementReference captionsEl;
+    private ElementReference meterCanvas;
+    private IJSObjectReference? voice;
+    private DotNetObjectReference<InterviewRoom>? selfRef;
+
+    private InterviewOrchestrator Orchestrator => ScopedServices.GetRequiredService<InterviewOrchestrator>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        userId = (await AuthState).User.GetUserId();
+        session = await Orchestrator.LoadAsync(SessionId, CancellationToken.None);
+
+        // Only the candidate can sit their own interview.
+        if (session is null || session.CandidateId != userId)
+        {
+            session = null;
+            notFound = true;
+            return;
+        }
+        if (!session.IsLive)
+        {
+            Navigation.NavigateTo($"interview/{SessionId}/report");
+            return;
+        }
+
+        questionNumber = session.Turns.Count;
+        category = session.CurrentTurn?.Category;
+        Events.QuestionAdvancedRaised += OnQuestionAdvanced;
+        Events.SessionEnded += OnSessionEnded;
+    }
+
+    private async Task StartAsync()
+    {
+        error = null;
+        state = RoomState.Connecting;
+        StateHasChanged();
+        try
+        {
+            voice ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/voice.js");
+            selfRef ??= DotNetObjectReference.Create(this);
+            await voice.InvokeVoidAsync("start", SessionId, selfRef, audioEl, captionsEl, meterCanvas);
+        }
+        catch (JSException ex)
+        {
+            // JSException.Message is "message\nstack"; only the first line is meant for people.
+            error = ex.Message.Split('\n', 2)[0].Trim();
+            micError = error.Contains("microphone", StringComparison.OrdinalIgnoreCase);
+            state = session!.Turns.Count > 0 || state == RoomState.ConnectionLost ? RoomState.ConnectionLost : RoomState.Ready;
+        }
+    }
+
+    private async Task StartTextAsync()
+    {
+        error = null;
+        micError = false;
+        textMode = true;
+        state = RoomState.Connecting;
+        sending = true;
+        StateHasChanged();
+        await RunTextAsync(service => service.StartAsync(userId, SessionId, CancellationToken.None));
+    }
+
+    private async Task SendTextAsync()
+    {
+        var text = draftMessage?.Trim();
+        if (string.IsNullOrEmpty(text) || sending) return;
+
+        // Show the message immediately; the server's saved copy replaces it when the reply arrives.
+        chatMessages = [.. chatMessages, new ChatMessage(Speaker.Candidate, text)];
+        draftMessage = null;
+        sending = true;
+        StateHasChanged();
+        await RunTextAsync(service => service.SendAsync(userId, SessionId, text, CancellationToken.None), restoreDraft: text);
+    }
+
+    private async Task OnChatKeyDownAsync(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" && (e.CtrlKey || e.MetaKey)) await SendTextAsync();
+    }
+
+    /// <summary>Each chat call gets its own DI scope so it reads the latest saved state.</summary>
+    private async Task RunTextAsync(Func<TextInterviewService, Task<TextChatState>> call, string? restoreDraft = null)
+    {
+        // Re-render every second while waiting so the elapsed time in the typing bubble keeps moving.
+        waitStarted = DateTime.UtcNow;
+        using var ticker = new Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(1));
+        try
+        {
+            using var scope = ScopedServices.GetRequiredService<IServiceScopeFactory>().CreateScope();
+            var chat = await call(scope.ServiceProvider.GetRequiredService<TextInterviewService>());
+            chatMessages = chat.Messages;
+            questionNumber = chat.QuestionNumber;
+            state = chat.IsLive ? RoomState.Live : RoomState.Ended;
+        }
+        catch (Exception ex)
+        {
+            // Catch everything: an unhandled exception here would kill the Blazor circuit and freeze the page.
+            Logger.LogWarning(ex, "Text interview call failed for interview {SessionId}", SessionId);
+            error = ex switch
+            {
+                AiServiceException or ArgumentException or InterviewStateException => ex.Message,
+                TaskCanceledException => "The interviewer took too long to reply. Send your message again.",
+                _ => "The interviewer couldn't reply. Details are in the app's log; send your message again."
+            };
+            if (restoreDraft is not null)
+            {
+                draftMessage = restoreDraft;
+                chatMessages = chatMessages.Take(chatMessages.Count - 1).ToList();
+            }
+            if (state == RoomState.Connecting) state = chatMessages.Count > 0 ? RoomState.Live : RoomState.Ready;
+            if (state == RoomState.Ready) textMode = false;
+        }
+        finally
+        {
+            sending = false;
+        }
+    }
+
+    private async Task ReconnectAsync()
+    {
+        if (voice is not null) await voice.InvokeVoidAsync("stop");
+        await StartAsync();
+    }
+
+    private async Task ToggleMuteAsync()
+    {
+        muted = !muted;
+        await voice!.InvokeVoidAsync("setMuted", muted);
+    }
+
+    private async Task RepeatAsync() => await voice!.InvokeVoidAsync("askToRepeat");
+
+    private async Task EndAsync()
+    {
+        state = RoomState.Ended;
+        if (voice is not null) await voice.InvokeVoidAsync("stop");
+        await Orchestrator.FinishAsync(SessionId, CancellationToken.None);
+        Monitor.Detach(SessionId);
+        Navigation.NavigateTo($"interview/{SessionId}/report");
+    }
+
+    [JSInvokable]
+    public Task OnStatus(string status)
+    {
+        state = status switch
+        {
+            "live" => RoomState.Live,
+            "connection-lost" when state != RoomState.Ended => RoomState.ConnectionLost,
+            "connecting" or "requesting-microphone" => RoomState.Connecting,
+            _ => state
+        };
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnInterviewerSpeaking(bool speaking)
+    {
+        interviewerSpeaking = speaking;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public Task OnCandidateSpeaking(bool speaking)
+    {
+        candidateSpeaking = speaking;
+        return InvokeAsync(StateHasChanged);
+    }
+
+    private void OnQuestionAdvanced(QuestionAdvanced e)
+    {
+        if (e.SessionId != SessionId) return;
+        questionNumber = e.Number;
+        category = e.Category;
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    /// <summary>Ended by the interviewer (end_interview) or the time limit: let the goodbye play, then hang up.</summary>
+    private void OnSessionEnded(Guid id)
+    {
+        if (id != SessionId || state == RoomState.Ended) return;
+        if (textMode)
+        {
+            // The closing message arrives with the reply; the candidate opens the report when ready.
+            state = RoomState.Ended;
+            _ = InvokeAsync(StateHasChanged);
+            return;
+        }
+        _ = InvokeAsync(async () =>
+        {
+            state = RoomState.Ended;
+            StateHasChanged();
+            await Task.Delay(TimeSpan.FromSeconds(8));
+            if (voice is not null) await voice.InvokeVoidAsync("stop");
+            Monitor.Detach(SessionId);
+            Navigation.NavigateTo($"interview/{SessionId}/report");
+        });
+    }
+
+    private string StatusText => state switch
+    {
+        RoomState.Ready => "Ready",
+        RoomState.Connecting => "Connecting…",
+        RoomState.Live when textMode => sending ? "Interviewer typing…" : "Text chat",
+        RoomState.Live => interviewerSpeaking ? "Interviewer speaking" : candidateSpeaking ? "Listening" : "Live",
+        RoomState.ConnectionLost => "Connection lost",
+        _ => "Ended"
+    };
+
+    private string StatusBadge => state switch
+    {
+        RoomState.Live => "text-bg-success",
+        RoomState.ConnectionLost => "text-bg-warning",
+        RoomState.Ended => "text-bg-secondary",
+        _ => "text-bg-light"
+    };
+
+    protected override async ValueTask DisposeAsyncCore()
+    {
+        Events.QuestionAdvancedRaised -= OnQuestionAdvanced;
+        Events.SessionEnded -= OnSessionEnded;
+        try
+        {
+            // Leaving the page hangs up the call. The interview stays in progress and can be resumed.
+            if (voice is not null)
+            {
+                await voice.InvokeVoidAsync("stop");
+                await voice.DisposeAsync();
+            }
+        }
+        catch (JSDisconnectedException) { }
+        selfRef?.Dispose();
+        await base.DisposeAsyncCore();
+    }
+}
