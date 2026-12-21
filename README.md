@@ -4,6 +4,18 @@ An AI technical interviewer for interview practice and first-round screening. A 
 
 .NET 10 · Blazor Web App (Interactive Server) · ASP.NET Core Identity · EF Core 10 + SQL Server · OpenAI Realtime (WebRTC) · Google Gemini
 
+## Screenshots
+
+These show the real pages with made-up sample data; the interviewer's messages and the marks were written by hand, not produced by a live AI.
+
+**Text-chat interview**
+
+![Text-chat interview, with the interviewer asking a follow-up question](docs/images/chat.png)
+
+**Report**
+
+![Interview report with a total score, marks per criterion and quoted evidence](docs/images/report.png)
+
 ## Highlights
 
 - **The server runs the interview, not the AI.** The model has to ask for each question through a tool call, and C# code chooses the question and enforces the question and time limits.
