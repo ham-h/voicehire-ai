@@ -83,6 +83,14 @@ public class InterviewSession
     public void MarkEvaluating() => Status = InterviewStatus.Evaluating;
     public void MarkEvaluated() => Status = InterviewStatus.Evaluated;
     public void MarkEvaluationFailed() => Status = InterviewStatus.EvaluationFailed;
+
+    /// <summary>Puts an interview whose scoring failed back in line to be scored.</summary>
+    public void RetryEvaluation()
+    {
+        if (Status != InterviewStatus.EvaluationFailed)
+            throw new InterviewStateException("Only an interview whose scoring failed can be scored again.");
+        Status = InterviewStatus.Completed;
+    }
 }
 
 public class InterviewTurn

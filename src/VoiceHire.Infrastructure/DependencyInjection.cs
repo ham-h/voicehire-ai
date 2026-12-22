@@ -9,6 +9,7 @@ using VoiceHire.Infrastructure.Documents;
 using VoiceHire.Infrastructure.AI;
 using VoiceHire.Infrastructure.AI.Gemini;
 using VoiceHire.Infrastructure.Background;
+using VoiceHire.Infrastructure.Email;
 using VoiceHire.Infrastructure.Persistence;
 
 namespace VoiceHire.Infrastructure;
@@ -57,6 +58,10 @@ public static class DependencyInjection
         services.AddSingleton<ReportQueue>();
         services.AddSingleton<IReportQueue>(sp => sp.GetRequiredService<ReportQueue>());
         services.AddHostedService<ReportWorker>();
+        services.AddHostedService<StaleInterviewCloser>();
+
+        services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.Section));
+        services.AddTransient<SmtpMailer>();
 
         return services;
     }

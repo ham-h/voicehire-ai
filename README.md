@@ -8,13 +8,17 @@ An AI technical interviewer for interview practice and first-round screening. A 
 
 These show the real pages with made-up sample data; the interviewer's messages and the marks were written by hand, not produced by a live AI.
 
-**Text-chat interview**
+**Text-chat interview, with the animated interviewer**
 
-![Text-chat interview, with the interviewer asking a follow-up question](docs/images/chat.png)
+![Text-chat interview, with a drawn interviewer above the conversation](docs/images/chat.png)
 
 **Report**
 
 ![Interview report with a total score, marks per criterion and quoted evidence](docs/images/report.png)
+
+**Reviews**
+
+![Reviews page listing interviews with their status and scores](docs/images/reviews.png)
 
 ## Highlights
 
@@ -23,6 +27,9 @@ These show the real pages with made-up sample data; the interviewer's messages a
 - **Evidence is checked.** A quote that doesn't appear in the transcript is dropped, and the answer is flagged for human review.
 - **API keys never reach the browser**, even for live voice.
 - **Switchable AI provider** (OpenAI or Gemini) for text chat, scoring and question import, with fallback models when Gemini is busy.
+- **Free voice mode** using the browser's own speech recognition and voice, with no paid key.
+- **Drawn, animated interviewer** in every mode.
+- **Human review:** reviewers enter their own score and notes. The AI's score is kept, and the page shows how far the two are apart.
 - **Question import** from PDF, Word or text files, with nothing saved until a reviewer approves it.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
@@ -33,9 +40,12 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
 |---|---|
 | Text-chat interview, scoring and report on Gemini | Working, run end to end with the live API |
 | Adaptive difficulty, question limit and time limit | Working, unit tested |
-| Question import | Built and unit tested; AI extraction not yet tried on a real document |
+| Question import | Working; run on live Gemini with a sample Word file |
+| Free voice interview | Built; checked in the browser with simulated speech, **not yet with a real microphone** |
+| Animated interviewer | Working. A drawing, not photoreal; its mouth movement is approximate except with OpenAI voice |
 | Voice interview (OpenAI Realtime) | Built, but **not yet run against the live API** |
-| Reviewer score adjustment | API only, with no screen yet |
+| Reviews page, Retry scoring, closing of unfinished interviews | Working, unit tested and checked in the browser |
+| Password-reset and confirmation emails | Built and tested against a fake mail server; needs SMTP settings |
 
 This is a learning and portfolio project, not a production service. Scores are a coaching signal, not a hiring decision, and their accuracy hasn't been measured against human marking.
 
@@ -77,6 +87,7 @@ Run the tests with `dotnet test`. They use in-memory SQLite and a fake AI, so th
 | `OpenAI:RealtimeModel`, `TranscriptionModel`, `AssessmentModel` | OpenAI models for each job |
 | `Pilot:AutoEnrollUsers` | Adds every signed-in user to the sample organization |
 | `Pilot:AdminEmails` | Accounts that are admins of the sample organization |
+| `Email:Host`, `Port`, `Username`, `Password`, `FromAddress`, `Security` | SMTP server for account emails. Port 587 with STARTTLS by default. Nothing is sent until `Host` and `FromAddress` are set. Keep the password in user-secrets |
 
 Restart the app after changing a setting. Check model names against the provider's current list.
 
@@ -100,12 +111,12 @@ All routes require a signed-in user.
 
 ## Known limitations
 
-- Failed scoring is only retried when the app restarts.
-- The text-chat time limit is checked when a message arrives, so an abandoned interview stays in progress.
+- Failed scoring is retried with a button or when the app restarts, not on a timer.
+- Free voice works in Edge and Chrome only, and the browser sends the audio to its maker (Microsoft or Google) to recognise it.
 - If the server's connection to a voice call drops, it doesn't reconnect by itself.
 - The report queue and live calls are held in memory, so the app runs on one server only.
-- The API rate limits don't cover the Blazor chat page, and login attempts aren't limited by IP address.
-- There is no real email sender, so password reset and email confirmation send nothing.
+- Behind a proxy, set up forwarded headers, or every visitor shares one per-IP login limit.
+- Before hosting it, set `AllowedHosts`, because links in emails use the address of the request.
 
 ## How it was built
 

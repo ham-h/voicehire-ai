@@ -58,6 +58,7 @@ public class ReportGenerator(
             logger.LogError(ex, "Report generation failed for interview {SessionId}", sessionId);
             session.MarkEvaluationFailed();
             await db.SaveChangesAsync(CancellationToken.None);
+            events.RaiseReportReady(session.Id); // open report pages reload and show the failure
             throw;
         }
     }

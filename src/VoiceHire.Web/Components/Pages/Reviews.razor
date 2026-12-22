@@ -1,0 +1,141 @@
+@page "/manage/reviews"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits OwningComponentBase
+@using VoiceHire.Application.Reviews
+@using VoiceHire.Infrastructure.Persistence
+
+<PageTitle>Reviews</PageTitle>
+
+<h1 class="h4">Reviews</h1>
+
+@if (rows is null)
+{
+    <p><em>Loading…</em></p>
+    return;
+}
+@if (!isReviewer)
+{
+    <div class="alert alert-secondary">
+        Reviewing interviews needs reviewer or admin access. Ask an admin to add your email to <code>Pilot:AdminEmails</code>, then sign in again.
+    </div>
+    return;
+}
+
+<p class="text-body-secondary">
+    @if (agreement is { } a)
+    {
+        <text>@a.Reviewed reviewed. The AI's score differs from the reviewers' by @a.AverageDifference.ToString("0.#") points on average, and @a.LargestDifference.ToString("0.#") at most.</text>
+    }
+    else
+    {
+        <text>No interviews have been reviewed yet. Once some are, this shows how closely the AI's scores match the reviewers'.</text>
+    }
+</p>
+
+<div class="row g-2 mb-3">
+    <div class="col-md-4">
+        <label class="form-label small" for="show">Show</label>
+        <select id="show" class="form-select" @bind="show">
+            <option value="@Filter.All">All interviews</option>
+            <option value="@Filter.ToReview">Waiting for review</option>
+            <option value="@Filter.Flagged">Flagged by the AI, not reviewed</option>
+            <option value="@Filter.Failed">Scoring failed</option>
+        </select>
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small" for="template">Interview</label>
+        <select id="template" class="form-select" @bind="templateId">
+            <option value="">All</option>
+            @foreach (var t in rows.DistinctBy(r => r.TemplateId).OrderBy(r => r.Title))
+            {
+                <option value="@t.TemplateId">@t.Title</option>
+            }
+        </select>
+    </div>
+    <div class="col-md-4">
+        <label class="form-label small" for="candidate">Candidate</label>
+        <input id="candidate" class="form-control" placeholder="Part of the email" @bind="candidate" @bind:event="oninput" />
+    </div>
+</div>
+
+@if (Visible.ToList() is { Count: > 0 } visible)
+{
+    <div class="table-responsive">
+        <table class="table table-sm align-middle">
+            <thead><tr><th>Candidate</th><th>Interview</th><th>Date</th><th>Status</th><th>AI score</th><th>Reviewed score</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var r in visible)
+                {
+                    <tr>
+                        <td>@Name(r)</td>
+                        <td>@r.Title</td>
+                        <td>@r.CreatedAt.LocalDateTime.ToString("g")</td>
+                        <td>
+                            <span class="badge text-bg-secondary">@r.Status</span>
+                            @if (r.NeedsHumanReview && r.ReviewedAt is null) { <span class="badge text-bg-warning">Flagged</span> }
+                        </td>
+                        <td>@(r.AiScore?.ToString("0.#") ?? "—")</td>
+                        <td>@(r.ReviewedAt is null ? "—" : r.AdjustedScore?.ToString("0.#") ?? "Agreed")</td>
+                        <td class="text-end">
+                            @if (r.Status is not (InterviewStatus.Created or InterviewStatus.InProgress))
+                            {
+                                <a href="interview/@r.Id/report">Open</a>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+    @if (rows.Count == ReviewService.MaxListed)
+    {
+        <p class="small text-body-secondary">Showing the newest @ReviewService.MaxListed interviews.</p>
+    }
+}
+else
+{
+    <p class="text-body-secondary">No interviews match.</p>
+}
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = null!;
+
+    private enum Filter { All, ToReview, Flagged, Failed }
+
+    private List<ReviewRow>? rows;
+    private Dictionary<string, string?> names = [];
+    private ScoreAgreement? agreement;
+    private bool isReviewer;
+    private Filter show = Filter.All;
+    private Guid? templateId;
+    private string? candidate;
+
+    private IEnumerable<ReviewRow> Visible => rows!
+        .Where(r => show switch
+        {
+            Filter.ToReview => r.AiScore is not null && r.ReviewedAt is null,
+            Filter.Flagged => r.NeedsHumanReview && r.ReviewedAt is null,
+            Filter.Failed => r.Status == InterviewStatus.EvaluationFailed,
+            _ => true
+        })
+        .Where(r => templateId is null || r.TemplateId == templateId)
+        .Where(r => string.IsNullOrWhiteSpace(candidate) || Name(r).Contains(candidate.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    private string Name(ReviewRow r) => names.GetValueOrDefault(r.CandidateId) ?? "Unknown";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var userId = (await AuthState).User.GetUserId();
+        var reviews = ScopedServices.GetRequiredService<ReviewService>();
+        isReviewer = await reviews.IsReviewerAnywhereAsync(userId, CancellationToken.None);
+        var loaded = await reviews.ListAsync(userId, CancellationToken.None);
+        agreement = ScoreAgreement.From(loaded);
+
+        var ids = loaded.Select(r => r.CandidateId).Distinct().ToList();
+        names = await ScopedServices.GetRequiredService<VoiceHireDbContext>().Users.AsNoTracking()
+            .Where(u => ids.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.Email ?? u.UserName);
+        rows = loaded;
+    }
+}

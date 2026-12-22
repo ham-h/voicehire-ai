@@ -7,6 +7,7 @@
 @inject IInterviewEvents Events
 @inject IRealtimeCallMonitor Monitor
 @inject ILogger<InterviewRoom> Logger
+@inject ChatThrottle Throttle
 
 <PageTitle>Interview room</PageTitle>
 
@@ -46,9 +47,10 @@
                 <h2 class="h6">Before you start</h2>
                 <ul class="small mb-3">
                     <li><strong>Voice:</strong> the interviewer speaks and listens. You can interrupt it, or ask it to clarify or repeat a question. Needs a microphone.</li>
+                    <li><strong>Free voice:</strong> the same interview using your browser's own speech. Works in Edge and Chrome, needs a microphone, and is slower. Your browser sends the audio to its maker (Microsoft or Google) to turn it into text.</li>
                     <li><strong>Text chat:</strong> the same interview, typed. Use it if you have no microphone.</li>
                     <li>Take your time. Pauses are fine.</li>
-                    <li>Your answers are stored as text for assessment. Audio is not recorded.</li>
+                    <li>Your answers are stored as text for assessment. This app does not record audio.</li>
                     <li>Scores are coaching feedback, not a hiring decision, and a person can review them.</li>
                 </ul>
                 <div class="form-check mb-3">
@@ -66,6 +68,9 @@
                     <button class="btn @(session.HasStarted ? "btn-primary" : "btn-outline-primary ms-2")" disabled="@(!consent)" @onclick="StartTextAsync">
                         @(session.HasStarted ? "Resume text chat" : "Use text chat (no microphone)")
                     </button>
+                    <button class="btn btn-outline-primary ms-2" disabled="@(!consent)" @onclick="StartFreeVoiceAsync">
+                        @(session.HasStarted ? "Resume with free voice" : "Start free voice interview")
+                    </button>
                 }
             </div>
         </div>
@@ -73,7 +78,14 @@
 
     @if (textMode && state != RoomState.Ready)
     {
-        <div class="chat">
+        <div class="chat @(freeVoice ? "chat-spoken" : "chat-typed")">
+            <div class="speaker @(ChatAvatarState == "speaking" ? "speaking" : "")">
+                <InterviewerAvatar State="@ChatAvatarState" />
+                @if (freeVoice)
+                {
+                    <div role="status">@SpeechText</div>
+                }
+            </div>
             <div class="chat-log" aria-live="polite">
                 @* column-reverse keeps the newest message in view without any JavaScript *@
                 @if (sending)
@@ -102,7 +114,17 @@
             }
             else
             {
-                <textarea class="form-control" rows="4" placeholder="Type your answer. Code is welcome. Ctrl+Enter to send."
+                @if (freeVoice)
+                {
+                    @* speech.js writes the words heard so far here; Blazor never touches the content. *@
+                    <div class="speech-preview" @ref="previewEl" aria-label="What you have said so far"></div>
+                    <div class="controls">
+                        <button class="btn btn-primary" disabled="@(speechMode != "listening")" @onclick="@(() => SpeechAsync("submit"))">Done answering</button>
+                        <button class="btn btn-outline-secondary" disabled="@(speechMode != "speaking")" @onclick="@(() => SpeechAsync("interrupt"))">Skip to my answer</button>
+                        <button class="btn btn-outline-secondary" @onclick="ToggleSpeechMuteAsync">@(muted ? "Unmute" : "Mute")</button>
+                    </div>
+                }
+                <textarea class="form-control" rows="@(freeVoice ? 2 : 4)" placeholder="@(freeVoice ? "Or type here, for example for code. Ctrl+Enter to send." : "Type your answer. Code is welcome. Ctrl+Enter to send.")"
                           maxlength="@TextInterviewService.MaxMessageLength" disabled="@sending"
                           @bind="draftMessage" @bind:event="oninput" @onkeydown="OnChatKeyDownAsync"></textarea>
                 <div class="controls mt-2">
@@ -116,7 +138,7 @@
     <div class="stage @(state == RoomState.Ready || textMode ? "d-none" : "")">
         <div class="speakers">
             <div class="speaker @(interviewerSpeaking ? "speaking" : "")">
-                <div class="avatar">AI</div>
+                @if (!textMode) { <InterviewerAvatar State="@(interviewerSpeaking ? "speaking" : state == RoomState.Live ? "listening" : "idle")" /> }
                 <div>Interviewer</div>
             </div>
             <div class="speaker @(candidateSpeaking ? "speaking" : "")">
@@ -171,6 +193,12 @@
     private ElementReference captionsEl;
     private ElementReference meterCanvas;
     private IJSObjectReference? voice;
+    private IJSObjectReference? speech;
+    private ElementReference previewEl;
+    private bool freeVoice;
+    private string speechMode = "thinking";
+    private int talkRun;
+    private bool talking;
     private DotNetObjectReference<InterviewRoom>? selfRef;
 
     private InterviewOrchestrator Orchestrator => ScopedServices.GetRequiredService<InterviewOrchestrator>();
@@ -230,10 +258,110 @@
         await RunTextAsync(service => service.StartAsync(userId, SessionId, CancellationToken.None));
     }
 
+    private string ChatAvatarState =>
+        freeVoice ? speechMode
+        : sending ? "thinking"
+        : talking ? "speaking"
+        : state == RoomState.Ended ? "idle"
+        : "listening";
+
+    /// <summary>Text chat has no sound, so the avatar mouths a new reply for roughly as long as it takes to read.</summary>
+    private async Task ShowTalkingAsync(string text)
+    {
+        var run = ++talkRun;
+        talking = true;
+        await Task.Delay(Math.Clamp(text.Length * 40, 1500, 8000));
+        if (run != talkRun) return;
+        talking = false;
+        StateHasChanged();
+    }
+
+    /// <summary>The text interview, with the browser listening and speaking. The server treats it as a text chat.</summary>
+    private async Task StartFreeVoiceAsync()
+    {
+        freeVoice = true;
+        await StartTextAsync();
+        if (!textMode) { freeVoice = false; return; }
+        StateHasChanged(); // render the preview box before handing it to speech.js
+
+        try
+        {
+            speech ??= await JS.InvokeAsync<IJSObjectReference>("import", "./js/speech.js");
+            selfRef ??= DotNetObjectReference.Create(this);
+            await speech.InvokeVoidAsync("start", selfRef, previewEl);
+        }
+        catch (JSException ex)
+        {
+            // The interview has started as a text chat, so it simply carries on as one.
+            freeVoice = false;
+            error = ex.Message.Split('\n', 2)[0].Trim();
+            return;
+        }
+        await SpeakLatestAsync();
+    }
+
+    private async Task SpeakLatestAsync()
+    {
+        if (!freeVoice || speech is null) return;
+        if (error is not null || chatMessages.LastOrDefault() is not { Speaker: Speaker.Interviewer } last)
+        {
+            await speech.InvokeVoidAsync("listen");
+            return;
+        }
+        await speech.InvokeVoidAsync("say", last.Text, state == RoomState.Live);
+    }
+
+    private async Task SpeechAsync(string command) => await speech!.InvokeVoidAsync(command);
+
+    private async Task ToggleSpeechMuteAsync()
+    {
+        muted = !muted;
+        await speech!.InvokeVoidAsync("setMuted", muted);
+    }
+
+    [JSInvokable]
+    public Task OnSpeechAnswer(string text) => InvokeAsync(async () =>
+    {
+        draftMessage = text.Length > TextInterviewService.MaxMessageLength ? text[..TextInterviewService.MaxMessageLength] : text;
+        await SendTextAsync();
+        StateHasChanged();
+    });
+
+    [JSInvokable]
+    public Task OnSpeechMode(string mode) => InvokeAsync(() =>
+    {
+        speechMode = mode;
+        StateHasChanged();
+    });
+
+    [JSInvokable]
+    public Task OnSpeechError(string message) => InvokeAsync(() =>
+    {
+        error = message;
+        muted = true;
+        StateHasChanged();
+    });
+
+    private string SpeechText => state == RoomState.Ended ? "Interview ended" : speechMode switch
+    {
+        "speaking" => "Interviewer is speaking",
+        "listening" when muted => "Muted",
+        "listening" => "Listening. Pause for 4 seconds or press Done answering.",
+        _ => "Interviewer is thinking…"
+    };
+
     private async Task SendTextAsync()
     {
         var text = draftMessage?.Trim();
         if (string.IsNullOrEmpty(text) || sending) return;
+        error = null;
+        if (!Throttle.TryAcquire(userId))
+        {
+            error = "You're sending messages very quickly. Wait a minute, then send this one again.";
+            if (speech is not null && freeVoice) await speech.InvokeVoidAsync("listen");
+            return;
+        }
+        if (speech is not null && freeVoice) await speech.InvokeVoidAsync("pause");
 
         // Show the message immediately; the server's saved copy replaces it when the reply arrives.
         chatMessages = [.. chatMessages, new ChatMessage(Speaker.Candidate, text)];
@@ -241,6 +369,8 @@
         sending = true;
         StateHasChanged();
         await RunTextAsync(service => service.SendAsync(userId, SessionId, text, CancellationToken.None), restoreDraft: text);
+        StateHasChanged();
+        await SpeakLatestAsync();
     }
 
     private async Task OnChatKeyDownAsync(KeyboardEventArgs e)
@@ -261,6 +391,7 @@
             chatMessages = chat.Messages;
             questionNumber = chat.QuestionNumber;
             state = chat.IsLive ? RoomState.Live : RoomState.Ended;
+            if (!freeVoice && chatMessages.LastOrDefault() is { Speaker: Speaker.Interviewer } reply) _ = ShowTalkingAsync(reply.Text);
         }
         catch (Exception ex)
         {
@@ -303,6 +434,7 @@
     private async Task EndAsync()
     {
         state = RoomState.Ended;
+        if (speech is not null) await speech.InvokeVoidAsync("stop");
         if (voice is not null) await voice.InvokeVoidAsync("stop");
         await Orchestrator.FinishAsync(SessionId, CancellationToken.None);
         Monitor.Detach(SessionId);
@@ -370,7 +502,7 @@
     {
         RoomState.Ready => "Ready",
         RoomState.Connecting => "Connecting…",
-        RoomState.Live when textMode => sending ? "Interviewer typing…" : "Text chat",
+        RoomState.Live when textMode => freeVoice ? "Free voice" : sending ? "Interviewer typing…" : "Text chat",
         RoomState.Live => interviewerSpeaking ? "Interviewer speaking" : candidateSpeaking ? "Listening" : "Live",
         RoomState.ConnectionLost => "Connection lost",
         _ => "Ended"
@@ -395,6 +527,11 @@
             {
                 await voice.InvokeVoidAsync("stop");
                 await voice.DisposeAsync();
+            }
+            if (speech is not null)
+            {
+                await speech.InvokeVoidAsync("stop");
+                await speech.DisposeAsync();
             }
         }
         catch (JSDisconnectedException) { }

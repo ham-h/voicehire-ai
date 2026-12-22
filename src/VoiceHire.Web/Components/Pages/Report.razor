@@ -3,6 +3,8 @@
 @rendermode InteractiveServer
 @inherits OwningComponentBase
 @inject IInterviewEvents Events
+@using VoiceHire.Application.Reviews
+@using VoiceHire.Infrastructure.Persistence
 
 <PageTitle>Interview report</PageTitle>
 
@@ -15,7 +17,13 @@
 <h1 class="h4">@session.Template.Title: report</h1>
 <p class="text-body-secondary small">
     @session.CreatedAt.LocalDateTime.ToString("f") · @session.Turns.Count question(s) · Rubric v@(session.Rubric.Version)
+    @if (candidateName is not null) { <text> · Candidate: @candidateName</text> }
 </p>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">@error</div>
+}
 
 @switch (session.Status)
 {
@@ -23,7 +31,10 @@
         <div class="alert alert-secondary">This interview ended before any answers were captured, so there is nothing to assess.</div>
         break;
     case InterviewStatus.EvaluationFailed:
-        <div class="alert alert-danger">The assessment could not be completed. It is retried automatically when the service restarts.</div>
+        <div class="alert alert-danger">
+            Scoring could not be completed, usually because the AI service was busy or its key isn't working. Your answers are saved.
+            <div class="mt-2"><button class="btn btn-sm btn-outline-dark" disabled="@busy" @onclick="RetryScoringAsync">Retry scoring</button></div>
+        </div>
         break;
     case InterviewStatus.Completed or InterviewStatus.Evaluating:
         <div class="alert alert-info">Your answers are being assessed. This page updates automatically.</div>
@@ -68,6 +79,29 @@
     {
         <div class="alert alert-light"><strong>Reviewer notes:</strong> @report.ReviewerNotes</div>
     }
+    @if (canReview)
+    {
+        <div class="card mb-4"><div class="card-body">
+            <h2 class="h6">Your review</h2>
+            @if (report.ReviewedAt is { } at)
+            {
+                <p class="small text-body-secondary">Last reviewed @at.LocalDateTime.ToString("g"). Saving again replaces it.</p>
+            }
+            <div class="row g-2">
+                <div class="col-md-3">
+                    <label class="form-label small" for="score">Your score (0–100)</label>
+                    <input id="score" type="number" min="0" max="100" step="0.5" class="form-control" placeholder="Agree with AI" @bind="reviewScore" />
+                </div>
+                <div class="col-md-9">
+                    <label class="form-label small" for="notes">Notes for the candidate</label>
+                    <textarea id="notes" rows="2" class="form-control" maxlength="@ReviewService.MaxNotesLength" @bind="reviewNotes"></textarea>
+                </div>
+            </div>
+            <p class="small text-body-secondary mt-2">Leave the score empty to agree with the AI. The AI's own score is always kept.</p>
+            <button class="btn btn-primary" disabled="@busy" @onclick="SaveReviewAsync">Save review</button>
+            @if (saved) { <span class="ms-2 text-success" role="status">Saved.</span> }
+        </div></div>
+    }
 }
 
 <h2 class="h5 mt-4">Questions</h2>
@@ -111,7 +145,7 @@
                 <summary class="small">Transcript</summary>
                 @foreach (var u in turn.Utterances)
                 {
-                    <div class="small"><strong>@(u.Speaker == Speaker.Candidate ? "You" : "Interviewer"):</strong> @u.Text</div>
+                    <div class="small"><strong>@(u.Speaker == Speaker.Candidate ? (isCandidate ? "You" : "Candidate") : "Interviewer"):</strong> @u.Text</div>
                 }
             </details>
         </div>
@@ -124,6 +158,15 @@
 
     private InterviewSession? session;
     private bool notFound;
+    private bool isCandidate = true;
+    private bool canReview;
+    private string userId = "";
+    private string? candidateName;
+    private string? error;
+    private bool busy;
+    private bool saved;
+    private decimal? reviewScore;
+    private string? reviewNotes;
 
     protected override async Task OnInitializedAsync()
     {
@@ -133,7 +176,7 @@
 
     private async Task LoadAsync()
     {
-        var userId = (await AuthState).User.GetUserId();
+        userId = (await AuthState).User.GetUserId();
         var loaded = await ScopedServices.GetRequiredService<InterviewOrchestrator>().LoadAsync(SessionId, CancellationToken.None);
         var access = ScopedServices.GetRequiredService<InterviewAccess>();
         if (loaded is null || !await access.CanViewAsync(userId, loaded, CancellationToken.None))
@@ -141,7 +184,52 @@
             notFound = true;
             return;
         }
+        isCandidate = loaded.CandidateId == userId;
+        if (!isCandidate)
+        {
+            canReview = await access.IsReviewerAsync(userId, loaded.OrganizationId, CancellationToken.None);
+            candidateName = await ScopedServices.GetRequiredService<VoiceHireDbContext>().Users
+                .Where(u => u.Id == loaded.CandidateId).Select(u => u.Email).FirstOrDefaultAsync();
+        }
+        reviewScore = loaded.Report?.AdjustedScore;
+        reviewNotes = loaded.Report?.ReviewerNotes;
         session = loaded;
+    }
+
+    private Task SaveReviewAsync() => RunAsync(async reviews =>
+    {
+        await reviews.ReviewAsync(userId, SessionId, reviewScore, reviewNotes, CancellationToken.None);
+        saved = true;
+    });
+
+    private Task RetryScoringAsync() => RunAsync(reviews => reviews.RetryScoringAsync(userId, SessionId, CancellationToken.None));
+
+    private async Task RunAsync(Func<ReviewService, Task> action)
+    {
+        busy = true;
+        saved = false;
+        error = null;
+        try
+        {
+            using var scope = ScopedServices.GetRequiredService<IServiceScopeFactory>().CreateScope();
+            await action(scope.ServiceProvider.GetRequiredService<ReviewService>());
+            await ReloadAsync();
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or InterviewNotFoundException)
+        {
+            error = ex.Message;
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>The component's own DbContext has already tracked the old state, so read through a fresh scope.</summary>
+    private async Task ReloadAsync()
+    {
+        using var scope = ScopedServices.GetRequiredService<IServiceScopeFactory>().CreateScope();
+        session = await scope.ServiceProvider.GetRequiredService<InterviewOrchestrator>().LoadAsync(SessionId, CancellationToken.None);
     }
 
     private void OnReportReady(Guid id)
@@ -149,9 +237,7 @@
         if (id != SessionId) return;
         _ = InvokeAsync(async () =>
         {
-            // The component's DbContext has already tracked the old state, so read through a fresh scope.
-            using var scope = ScopedServices.GetRequiredService<IServiceScopeFactory>().CreateScope();
-            session = await scope.ServiceProvider.GetRequiredService<InterviewOrchestrator>().LoadAsync(SessionId, CancellationToken.None);
+            await ReloadAsync();
             StateHasChanged();
         });
     }

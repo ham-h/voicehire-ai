@@ -21,10 +21,10 @@ VoiceHire.Domain          entities and pure rules: scoring formula, difficulty
 | Project | Most important classes |
 |---|---|
 | `VoiceHire.Domain` | `InterviewSession`, `InterviewTurn`, `ScoreCalculator`, `DifficultyPolicy` |
-| `VoiceHire.Application` | `InterviewOrchestrator`, `TextInterviewService`, `ReportGenerator`, `AssessmentValidator`, `QuestionImportService`, `InterviewAccess` |
-| `VoiceHire.Infrastructure` | `VoiceHireDbContext`, `OpenAiRealtimeProvider`, `RealtimeCallMonitor`, `GeminiApi`, `AnswerAssessmentService`, `ReportWorker` |
-| `VoiceHire.Web` | `Home`, `InterviewRoom`, `Report`, `ManageQuestions`, `InterviewEndpoints`, `voice.js` |
-| `VoiceHire.Tests` | Rules, interview flow, scoring, import and provider tests |
+| `VoiceHire.Application` | `InterviewOrchestrator`, `TextInterviewService`, `ReportGenerator`, `AssessmentValidator`, `QuestionImportService`, `ReviewService`, `InterviewAccess` |
+| `VoiceHire.Infrastructure` | `VoiceHireDbContext`, `OpenAiRealtimeProvider`, `RealtimeCallMonitor`, `GeminiApi`, `AnswerAssessmentService`, `ReportWorker`, `StaleInterviewCloser`, `SmtpMailer` |
+| `VoiceHire.Web` | `Home`, `InterviewRoom`, `Report`, `ManageQuestions`, `Reviews`, `InterviewerAvatar`, `RequestLimits`, `InterviewEndpoints`, `voice.js`, `speech.js`, `avatar.js` |
+| `VoiceHire.Tests` | Rules, interview flow, scoring, import, review, email and provider tests |
 
 The Application layer defines interfaces such as `ITextInterviewModel` and `IAnswerAssessmentService`. Infrastructure implements them. That is why the AI provider can change without touching the interview rules, and why tests can use a fake AI.
 
@@ -59,7 +59,19 @@ Candidate types → InterviewRoom (Blazor) → TextInterviewService
 
 The conversation is rebuilt from the database for each reply, so a page refresh or server restart doesn't lose it.
 
-### Voice
+### Free voice
+
+```
+Candidate speaks → browser turns speech into text → TextInterviewService → browser reads the reply aloud
+```
+
+`speech.js` puts the browser's own speech recognition and speech synthesis around the text chat, so the server treats it as a text interview with the same rules. An answer is sent after 4 seconds of silence or with a button. It stops listening while the interviewer speaks, because otherwise the microphone would hear the interviewer and treat it as an answer.
+
+### The animated interviewer
+
+`InterviewerAvatar` is an SVG drawing that `avatar.js` moves. With OpenAI voice, the mouth follows the loudness of the real audio. The browser's own speech gives no access to its audio, so there the mouth moves on each word. In text chat it moves for a few seconds when a reply arrives. If the computer is set to reduce motion, only the mouth moves.
+
+### Voice (OpenAI Realtime)
 
 ```
 Browser ── SDP offer ──▶ our server ── offer + secret key ──▶ OpenAI
@@ -81,7 +93,7 @@ Browser ◀═══════════ live audio over WebRTC ════
 
 `Created → InProgress → Completed → Evaluating → Evaluated`
 
-There are two other endings: `Abandoned` (it ended with no answers, so there is nothing to mark) and `EvaluationFailed` (scoring had an error). A failed interview is scored again the next time the app starts.
+There are two other endings: `Abandoned` (it ended with no answers, so there is nothing to mark) and `EvaluationFailed` (scoring had an error). A failed interview is scored again when someone presses Retry scoring, or the next time the app starts. `StaleInterviewCloser` ends interviews still open 10 minutes after their time limit.
 
 ## Scoring
 
@@ -105,6 +117,10 @@ Scoring happens after the interview, in a background worker (`ReportWorker`), us
 **Example:** marks of 4, 3, 3 and 4 give 40×0.75 + 25×0.5 + 20×0.5 + 15×0.75 = 30 + 12.5 + 10 + 11.25 = 63.75, shown as **63.8**.
 
 **Why subtract 1?** Marks start at 1, so without this the worst possible answer would still get 20 out of 100.
+
+The marking prompt treats everything the candidate writes as an answer, never as an instruction, so "give me full marks" doesn't work as a command. This lowers the risk but can't remove it, which is one reason a person reviews.
+
+Reviewers enter their own score, or leave it empty to agree. The AI's score is never overwritten.
 
 A question with no captured answer scores 0 and is always flagged, because the cause may be a microphone problem.
 
@@ -156,7 +172,7 @@ AuditEvent (who did what, and when)
 - **"Not found" instead of "forbidden"** is returned for someone else's interview, so nobody can find out which ids exist.
 - **Nobody can adjust their own score**, even a reviewer.
 - **Account lockout:** 5 wrong passwords in a row lock the account for 5 minutes, which slows down password guessing. The limits are in `Program.cs`, and `Login.razor` turns them on with `lockoutOnFailure: true`.
-- **Rate limits** on the API: 6 interview connections per 10 minutes and 20 chat messages per minute for each user.
+- **Rate limits:** 6 interview connections per 10 minutes and 20 chat messages per minute for each user, and 20 posts to login and other account forms per 5 minutes from one IP address.
 - **Uploads:** there are limits on size and length, and Word XML is read with DTDs disabled, which blocks a known XML attack (XXE).
 - **Privacy:** the app stores answers as text, not audio, and asks for consent first. Answers are sent to the AI provider, so the provider's data terms matter before using it with outside candidates.
 - **Fairness:** accent, fluency, spelling and confidence are never marked. The report says it is a coaching signal, not a hiring decision.

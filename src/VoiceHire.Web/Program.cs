@@ -1,12 +1,12 @@
-using System.Security.Claims;
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using VoiceHire.Application;
 using VoiceHire.Infrastructure;
+using VoiceHire.Infrastructure.Email;
 using VoiceHire.Infrastructure.Identity;
 using VoiceHire.Infrastructure.Persistence;
+using VoiceHire.Web;
 using VoiceHire.Web.Components;
 using VoiceHire.Web.Components.Account;
 using VoiceHire.Web.Endpoints;
@@ -45,22 +45,14 @@ builder.Services.AddIdentityCore<ApplicationUser>(options =>
     .AddSignInManager()
     .AddDefaultTokenProviders();
 
-builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
+// Real emails need the Email settings; without them the app runs but sends nothing.
+if (builder.Configuration.GetSection(EmailOptions.Section).Get<EmailOptions>()?.IsConfigured == true)
+    builder.Services.AddTransient<IEmailSender<ApplicationUser>, SmtpIdentityEmailSender>();
+else
+    builder.Services.AddSingleton<IEmailSender<ApplicationUser>, IdentityNoOpEmailSender>();
 
-// Each realtime connection costs money: cap how often one user can open one.
-builder.Services.AddRateLimiter(options =>
-{
-    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-    options.AddPolicy(InterviewEndpoints.RealtimeRateLimitPolicy, context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous",
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = 6, Window = TimeSpan.FromMinutes(10) }));
-    // Each chat message is a model call: a generous cap that still stops runaway scripts.
-    options.AddPolicy(InterviewEndpoints.ChatRateLimitPolicy, context =>
-        RateLimitPartition.GetFixedWindowLimiter(
-            context.User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "anonymous",
-            _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1) }));
-});
+builder.Services.AddRateLimiter(RequestLimits.Configure);
+builder.Services.AddSingleton<ChatThrottle>();
 
 var app = builder.Build();
 

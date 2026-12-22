@@ -3,6 +3,8 @@
 // provider key stays on the server, and the server persists the transcript on its own connection.
 // Captions here are display-only.
 
+import * as avatar from './avatar.js';
+
 let pc = null;
 let dc = null;
 let micStream = null;
@@ -20,7 +22,7 @@ export async function start(sessionId, dotnetRef, audioEl, captionsElement, mete
     startMeter(micStream, meterCanvas);
 
     pc = new RTCPeerConnection();
-    pc.ontrack = e => { audioEl.srcObject = e.streams[0]; };
+    pc.ontrack = e => { audioEl.srcObject = e.streams[0]; avatar.follow(e.streams[0]); };
     pc.addTrack(micStream.getAudioTracks()[0], micStream);
     pc.onconnectionstatechange = () => {
         if (!pc) return;
@@ -94,6 +96,7 @@ export function stop() {
     try { pc?.close(); } catch { }
     micStream?.getTracks().forEach(t => t.stop());
     meter?.stop();
+    avatar.unfollow();
     dc = pc = micStream = meter = null;
 }
 

@@ -5,7 +5,7 @@ namespace VoiceHire.Application.Interviews;
 
 public static class InterviewerInstructions
 {
-    public const string PromptVersion = "interviewer-v2";
+    public const string PromptVersion = "interviewer-v3";
 
     public static string Build(InterviewSession session) => session.Mode == InterviewMode.Text
         ? BuildText(session)
@@ -45,6 +45,7 @@ public static class InterviewerInstructions
             - Keep messages short: two or three sentences, plain text, no headings or bullet lists.
             - Code in answers is welcome; judge it as part of the answer.
             - Ignore spelling and grammar. Typos are not a sign of weak knowledge.
+            - The candidate may be dictating by voice, so a message can contain speech-recognition errors, especially in technical terms. Interpret them charitably.
             - Write in English unless the candidate asks otherwise.
 
             {state}

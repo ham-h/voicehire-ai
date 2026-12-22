@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using VoiceHire.Application.Abstractions;
 using VoiceHire.Application.Interviews;
+using VoiceHire.Application.Reviews;
 using VoiceHire.Domain.Entities;
 using VoiceHire.Domain.Enums;
 using VoiceHire.Infrastructure.AI;
@@ -133,21 +134,25 @@ public static class InterviewEndpoints
                 : Results.Ok(session.Report);
         });
 
-        api.MapPost("/interviews/{id:guid}/report/review", async (Guid id, ReviewRequest body, ClaimsPrincipal user, IAppDbContext db, InterviewAccess access, TimeProvider clock, CancellationToken ct) =>
+        api.MapPost("/interviews/{id:guid}/report/review", async (Guid id, ReviewRequest body, ClaimsPrincipal user, IAppDbContext db, ReviewService reviews, CancellationToken ct) =>
         {
-            var userId = user.GetUserId();
-            var session = await db.InterviewSessions.Include(s => s.Report).FirstOrDefaultAsync(s => s.Id == id, ct);
-            if (session?.Report is null || !await access.IsReviewerAsync(userId, session.OrganizationId, ct)) return Results.NotFound();
-            if (session.CandidateId == userId) return Results.Forbid();
-            if (body.AdjustedScore is < 0 or > 100) return Results.ValidationProblem(new Dictionary<string, string[]> { ["adjustedScore"] = ["Must be 0–100."] });
-
-            session.Report.AdjustedScore = body.AdjustedScore;
-            session.Report.ReviewerNotes = body.Notes;
-            session.Report.ReviewedBy = userId;
-            session.Report.ReviewedAt = clock.GetUtcNow();
-            db.AuditEvents.Add(new AuditEvent { OrganizationId = session.OrganizationId, ActorUserId = userId, Action = "report.reviewed", EntityId = id.ToString() });
-            await db.SaveChangesAsync(ct);
-            return Results.Ok(session.Report);
+            try
+            {
+                await reviews.ReviewAsync(user.GetUserId(), id, body.AdjustedScore, body.Notes, ct);
+                return Results.Ok(await db.InterviewReports.AsNoTracking().FirstAsync(r => r.SessionId == id, ct));
+            }
+            catch (InterviewNotFoundException)
+            {
+                return Results.NotFound();
+            }
+            catch (OwnInterviewReviewException)
+            {
+                return Results.Forbid();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status400BadRequest, title: ex.Message);
+            }
         });
 
         return app;

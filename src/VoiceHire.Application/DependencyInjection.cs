@@ -2,6 +2,7 @@ using Microsoft.Extensions.DependencyInjection;
 using VoiceHire.Application.Interviews;
 using VoiceHire.Application.QuestionBank;
 using VoiceHire.Application.Reports;
+using VoiceHire.Application.Reviews;
 
 namespace VoiceHire.Application;
 
@@ -13,6 +14,7 @@ public static class DependencyInjection
         services.AddScoped<InterviewAccess>();
         services.AddScoped<InterviewOrchestrator>();
         services.AddScoped<ReportGenerator>();
+        services.AddScoped<ReviewService>();
         services.AddScoped<QuestionImportService>();
         services.AddScoped<TextInterviewService>();
         return services;
