@@ -7,13 +7,13 @@ How VoiceHire AI works. For setup and configuration, see the [README](../README.
 It is one ASP.NET Core application, split into layers (Clean Architecture). Each layer only depends on the ones below it.
 
 ```
-Browser  (Blazor UI over SignalR, voice.js for the microphone)
+Browser  (Blazor UI over SignalR; voice.js and speech.js for voice, avatar.js for the interviewer)
    │
 VoiceHire.Web             pages, REST API, login, rate limits
    │
-VoiceHire.Infrastructure  database, OpenAI and Gemini clients, background worker, PDF/Word reading
+VoiceHire.Infrastructure  database, OpenAI and Gemini clients, background workers, email, PDF/Word reading
    │
-VoiceHire.Application     the use cases: run an interview, build a report, import questions
+VoiceHire.Application     the use cases: run an interview, build a report, review it, import questions
    │
 VoiceHire.Domain          entities and pure rules: scoring formula, difficulty
 ```
@@ -32,10 +32,10 @@ The Application layer defines interfaces such as `ITextInterviewModel` and `IAns
 
 ## What happens in an interview
 
-### Both modes
+### All modes
 
 1. The candidate picks a template (for example "Junior .NET Developer") on the Home page. `CreateSessionAsync` checks that they belong to the organization and creates an `InterviewSession`.
-2. They tick the consent box, then choose voice or text. The mode is then fixed for that interview.
+2. They tick the consent box, then choose voice, free voice or text chat. Free voice counts as text, so those two can be swapped when resuming. OpenAI voice and text can't.
 3. The AI greets them and calls a tool named `get_next_question`. **The server**, not the AI, chooses the question.
 4. The candidate answers. The AI may ask up to two short follow-ups.
 5. The AI calls `get_next_question` again and reports how the last answer went: `strong`, `partial`, `weak` or `no_answer`. This only changes the difficulty; it is never used as a score.
