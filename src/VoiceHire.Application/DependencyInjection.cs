@@ -1,4 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
+using VoiceHire.Application.Interviewers;
 using VoiceHire.Application.Interviews;
 using VoiceHire.Application.QuestionBank;
 using VoiceHire.Application.Reports;
@@ -15,6 +16,7 @@ public static class DependencyInjection
         services.AddScoped<InterviewOrchestrator>();
         services.AddScoped<ReportGenerator>();
         services.AddScoped<ReviewService>();
+        services.AddScoped<InterviewerProfileService>();
         services.AddScoped<QuestionImportService>();
         services.AddScoped<TextInterviewService>();
         return services;

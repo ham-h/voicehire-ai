@@ -14,6 +14,9 @@ public class InterviewAccess(IAppDbContext db)
         db.OrganizationMembers.AnyAsync(m => m.UserId == userId && m.OrganizationId == organizationId
             && (m.Role == OrganizationRole.Reviewer || m.Role == OrganizationRole.Admin), ct);
 
+    public Task<bool> IsAdminAsync(string userId, Guid organizationId, CancellationToken ct) =>
+        db.OrganizationMembers.AnyAsync(m => m.UserId == userId && m.OrganizationId == organizationId && m.Role == OrganizationRole.Admin, ct);
+
     /// <summary>The candidate, or a reviewer/admin in the session's organization.</summary>
     public async Task<bool> CanViewAsync(string userId, InterviewSession session, CancellationToken ct) =>
         session.CandidateId == userId || await IsReviewerAsync(userId, session.OrganizationId, ct);

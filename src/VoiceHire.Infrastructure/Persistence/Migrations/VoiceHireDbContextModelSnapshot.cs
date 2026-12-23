@@ -17,7 +17,7 @@ namespace VoiceHire.Infrastructure.Persistence.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.13")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -418,6 +418,66 @@ namespace VoiceHire.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("InterviewTurns");
+                });
+
+            modelBuilder.Entity("VoiceHire.Domain.Entities.InterviewerProfile", b =>
+                {
+                    b.Property<Guid>("OrganizationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("Beard")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Clothes")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<bool>("Glasses")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Hair")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("HairColor")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("Name")
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<byte[]>("Photo")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("PhotoContentType")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<Guid?>("PhotoId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Skin")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
+                    b.Property<bool>("UsePhoto")
+                        .HasColumnType("bit");
+
+                    b.HasKey("OrganizationId");
+
+                    b.ToTable("InterviewerProfiles");
                 });
 
             modelBuilder.Entity("VoiceHire.Domain.Entities.Organization", b =>
@@ -834,6 +894,15 @@ namespace VoiceHire.Infrastructure.Persistence.Migrations
                         });
 
                     b.Navigation("Utterances");
+                });
+
+            modelBuilder.Entity("VoiceHire.Domain.Entities.InterviewerProfile", b =>
+                {
+                    b.HasOne("VoiceHire.Domain.Entities.Organization", null)
+                        .WithOne()
+                        .HasForeignKey("VoiceHire.Domain.Entities.InterviewerProfile", "OrganizationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("VoiceHire.Domain.Entities.OrganizationMember", b =>

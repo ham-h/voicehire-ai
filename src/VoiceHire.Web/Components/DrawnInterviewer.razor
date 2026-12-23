@@ -1,0 +1,109 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+@* The drawn interviewer. avatar.js moves the data-part elements, so Blazor must not remove them or set the same attributes. *@
+<svg @ref="svg" class="interviewer-avatar" viewBox="0 0 320 240" role="img" aria-label="Interviewer">
+    <rect width="320" height="240" fill="#dfe7ee" />
+    <rect x="22" y="24" width="74" height="92" rx="3" fill="#bcd4e6" stroke="#fff" stroke-width="5" />
+    <path d="M59 24v92M22 70h74" stroke="#fff" stroke-width="4" />
+    <rect x="236" y="62" width="66" height="6" fill="#a98467" />
+    <rect x="242" y="34" width="9" height="28" fill="#577590" /><rect x="253" y="38" width="8" height="24" fill="#c46b52" /><rect x="263" y="32" width="10" height="30" fill="#43796b" /><rect x="276" y="40" width="8" height="22" fill="#e0b354" />
+    <g data-part="body">
+        <path d="M70 240c2-42 28-60 66-66h48c38 6 64 24 66 66z" fill="@clothes.Main" />
+        <path d="M136 174l24 32 24-32-10-8h-28z" fill="#fff" />
+        <path d="M136 174l24 32-14 12-20-40zM184 174l-24 32 14 12 20-40z" fill="@clothes.Dark" />
+    </g>
+    <g data-part="head">
+        <path d="M144 146h32v26q-16 14-32 0z" fill="@skin.Shadow" />
+        @if (Look.Hair == HairStyle.Bun) { <circle cx="160" cy="30" r="17" fill="@hair" /> }
+        @if (Look.Hair is HairStyle.Short or HairStyle.Bun) { <path d="M108 96c-4-48 24-66 52-66s56 18 52 66c-1 14-4 24-8 32h-88c-4-8-7-18-8-32z" fill="@hair" /> }
+        @if (Look.Hair == HairStyle.Long) { <path d="M106 98c-5-50 24-68 54-68s59 18 54 68c-1 28 4 48 10 68q-14 10-30 8h-68q-16 2-30-8c6-20 11-40 10-68z" fill="@hair" /><path d="M144 146h32v26q-16 14-32 0z" fill="@skin.Shadow" /> }
+        <ellipse cx="114" cy="106" rx="7" ry="11" fill="@skin.Ear" /><ellipse cx="206" cy="106" rx="7" ry="11" fill="@skin.Ear" />
+        <path d="M116 92c0-26 20-36 44-36s44 10 44 36c0 40-18 66-44 66s-44-26-44-66z" fill="@skin.Face" />
+        @if (Look.Beard) { <path d="M117 108c2 32 20 52 43 52s41-20 43-52c-6 14-14 18-24 16-8-3-30-3-38 0-10 2-18-2-24-16z" fill="@hair" /> }
+        @if (Look.Hair is HairStyle.Short or HairStyle.Long or HairStyle.Bun) { <path d="M112 96c-2-36 20-50 48-50s50 14 48 50c-12-6-22-14-28-24-16 12-42 20-68 24z" fill="@hair" /> }
+        @if (Look.Hair == HairStyle.Headscarf)
+        {
+            <path fill-rule="evenodd" d="M103 100c-6-54 25-74 57-74s63 20 57 74c-1 32 4 52 14 72q-32 26-71 26t-71-26c10-20 15-40 14-72zM122 102c0 32 16 55 38 55s38-23 38-55c0-28-16-40-38-40s-38 12-38 40z" fill="@clothes.Light" />
+            <path d="M112 160q48 26 96-4M108 176q52 24 104 0" fill="none" stroke="@clothes.Main" stroke-width="2" opacity=".35" />
+        }
+        <ellipse cx="142" cy="102" rx="9" ry="6.5" fill="#fff" /><ellipse cx="178" cy="102" rx="9" ry="6.5" fill="#fff" />
+        <g data-part="pupils"><circle cx="142" cy="102" r="4.2" fill="#3a2a20" /><circle cx="178" cy="102" r="4.2" fill="#3a2a20" /></g>
+        <g data-part="lids" opacity="0"><ellipse cx="142" cy="102" rx="10" ry="7.5" fill="@skin.Ear" /><ellipse cx="178" cy="102" rx="10" ry="7.5" fill="@skin.Ear" /></g>
+        <g data-part="brows" fill="none" stroke="@Brow" stroke-width="3" stroke-linecap="round"><path d="M131 90q10-6 21-3" /><path d="M168 87q11-3 21 3" /></g>
+        @if (Look.Glasses) { <g fill="none" stroke="#2b2b2b" stroke-width="2.5"><rect x="128" y="92" width="27" height="21" rx="7" /><rect x="165" y="92" width="27" height="21" rx="7" /><path d="M155 100q5-4 10 0M128 99l-11-2M192 99l11-2" /></g> }
+        <path d="M160 104q-5 14 1 17" fill="none" stroke="@skin.Shadow" stroke-width="2.5" stroke-linecap="round" />
+        <ellipse data-part="mouth" cx="160" cy="135" rx="14" ry="1.5" fill="#7d2f2b" stroke="#b9645a" stroke-width="2.5" />
+        <path d="M144 131q2 4 5 5M176 131q-2 4-5 5" fill="none" stroke="#b9645a" stroke-width="2" stroke-linecap="round" />
+    </g>
+    <rect y="222" width="320" height="18" fill="#a98467" />
+</svg>
+
+@code {
+    /// <summary>idle, listening, thinking or speaking.</summary>
+    [Parameter] public string State { get; set; } = "idle";
+    [Parameter] public InterviewerLook Look { get; set; } = InterviewerLook.Default;
+
+    private (string Face, string Ear, string Shadow) skin;
+    private (string Main, string Dark, string Light) clothes;
+    private string hair = "";
+    private string Brow => Look.Hair == HairStyle.Headscarf ? "#2b1f1a" : hair;
+
+    protected override void OnParametersSet()
+    {
+        skin = Look.Skin switch
+        {
+            SkinTone.Light => ("#f6d7c3", "#eec5ad", "#dfae93"),
+            SkinTone.Fair => ("#efc3a4", "#e4b08e", "#d39b78"),
+            SkinTone.Tan => ("#cf9468", "#c08459", "#a96f47"),
+            SkinTone.Brown => ("#a66f47", "#96613c", "#80502f"),
+            SkinTone.Deep => ("#744a30", "#674028", "#54331f"),
+            _ => ("#e3ad88", "#d9a07c", "#c98f6b")
+        };
+        clothes = Look.Clothes switch
+        {
+            ClothesColor.Charcoal => ("#3d4045", "#2b2d31", "#a7adb5"),
+            ClothesColor.Green => ("#35614a", "#264736", "#9cc3ac"),
+            ClothesColor.Burgundy => ("#6f2b3b", "#521e2b", "#d3a0ab"),
+            ClothesColor.Teal => ("#1f6f78", "#165158", "#93c9cd"),
+            _ => ("#2f4858", "#243845", "#9db7c9")
+        };
+        hair = Look.HairColor switch
+        {
+            HairColor.Black => "#1d1a1b",
+            HairColor.Blonde => "#c99a4b",
+            HairColor.Red => "#8f3f22",
+            HairColor.Grey => "#8b8d91",
+            _ => "#3b2a22"
+        };
+    }
+
+    private ElementReference svg;
+    private IJSObjectReference? module;
+    private string? shown;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            module = await JS.InvokeAsync<IJSObjectReference>("import", "./js/avatar.js");
+            await module.InvokeVoidAsync("attach", svg);
+        }
+        if (module is not null && shown != State)
+        {
+            shown = State;
+            await module.InvokeVoidAsync("setState", State);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (module is null) return;
+            await module.InvokeVoidAsync("detach");
+            await module.DisposeAsync();
+        }
+        catch (JSDisconnectedException) { }
+    }
+}

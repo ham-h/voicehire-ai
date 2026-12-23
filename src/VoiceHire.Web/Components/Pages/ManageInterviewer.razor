@@ -1,0 +1,180 @@
+@page "/manage/interviewer"
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inherits OwningComponentBase
+@inject ILogger<ManageInterviewer> Logger
+
+<PageTitle>Interviewer</PageTitle>
+
+<h1 class="h4">Interviewer</h1>
+
+@if (organizations is null)
+{
+    <p><em>Loading…</em></p>
+    return;
+}
+@if (organizations.Count == 0)
+{
+    <div class="alert alert-secondary">Changing the interviewer needs admin access.</div>
+    return;
+}
+
+<p class="text-body-secondary">Choose how the AI interviewer looks to candidates. Without any changes, they see the default drawing.</p>
+
+@if (organizations.Count > 1)
+{
+    <label class="form-label" for="organization">Organization</label>
+    <select id="organization" class="form-select mb-3" value="@organizationId" @onchange="OnOrganizationChangedAsync">
+        @foreach (var o in organizations) { <option value="@o.Id">@o.Name</option> }
+    </select>
+}
+
+@if (message is not null)
+{
+    <div class="alert @(messageIsError ? "alert-danger" : "alert-success")" role="status">@message</div>
+}
+
+<div class="row g-4">
+    <div class="col-lg-5">
+        <div class="card"><div class="card-body">
+            <h2 class="h6">Preview</h2>
+            <InterviewerAvatar State="@(speaking ? "speaking" : "listening")" Look="look" />
+            <button class="btn btn-sm btn-outline-secondary mt-2" @onclick="() => speaking = !speaking">@(speaking ? "Stop preview" : "Preview speaking")</button>
+        </div></div>
+    </div>
+    <div class="col-lg-7">
+        <div class="card mb-4"><div class="card-body">
+            <fieldset class="mb-3">
+                <legend class="h6">Show</legend>
+                <div class="form-check"><input class="form-check-input" type="radio" name="kind" id="drawn" checked="@(!look.UsePhoto)" @onchange="() => look = look with { UsePhoto = false }" /><label class="form-check-label" for="drawn">Drawn interviewer (moves and talks)</label></div>
+                <div class="form-check"><input class="form-check-input" type="radio" name="kind" id="photo" checked="@look.UsePhoto" disabled="@(look.PhotoUrl is null)" @onchange="() => look = look with { UsePhoto = true }" /><label class="form-check-label" for="photo">Photo (stays still, with a moving ring)@(look.PhotoUrl is null ? ": upload one below first" : "")</label></div>
+            </fieldset>
+
+            <label class="form-label" for="name">Name (optional)</label>
+            <input id="name" class="form-control mb-3" maxlength="@InterviewerProfileService.MaxNameLength" value="@look.Name" @oninput="e => look = look with { Name = string.IsNullOrWhiteSpace((string?)e.Value) ? null : (string?)e.Value }" />
+
+            @if (!look.UsePhoto)
+            {
+                <div class="row g-2 mb-3">
+                    @Choice("skin", "Skin", look.Skin, v => look = look with { Skin = v })
+                    @Choice("hair", "Hair", look.Hair, v => look = look with { Hair = v })
+                    @Choice("hair-color", "Hair colour", look.HairColor, v => look = look with { HairColor = v })
+                    @Choice("clothes", "Clothes and scarf", look.Clothes, v => look = look with { Clothes = v })
+                </div>
+                <div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" id="glasses" checked="@look.Glasses" @onchange="e => look = look with { Glasses = (bool)e.Value! }" /><label class="form-check-label" for="glasses">Glasses</label></div>
+                <div class="form-check form-check-inline mb-3"><input class="form-check-input" type="checkbox" id="beard" checked="@look.Beard" @onchange="e => look = look with { Beard = (bool)e.Value! }" /><label class="form-check-label" for="beard">Beard</label></div>
+            }
+            <div class="d-flex gap-2">
+                <button class="btn btn-primary" disabled="@busy" @onclick="SaveAsync">Save</button>
+                <button class="btn btn-outline-secondary" @onclick="() => look = InterviewerLook.Default with { PhotoUrl = look.PhotoUrl }">Back to default</button>
+            </div>
+        </div></div>
+
+        <div class="card"><div class="card-body">
+            <h2 class="h6">Photo</h2>
+            <p class="small text-body-secondary">JPG or PNG. It is made smaller, and hidden details such as location are removed. It is stored in this app's database and shown to signed-in members of your organization. It isn't sent to the AI.</p>
+            <div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="permission" @bind="hasPermission" /><label class="form-check-label" for="permission">I have this person's permission to use their photo here.</label></div>
+            <InputFile OnChange="UploadAsync" accept="image/jpeg,image/png" class="form-control" disabled="@(!hasPermission || busy)" aria-label="Choose a photo" />
+            @if (look.PhotoUrl is not null)
+            {
+                <button class="btn btn-sm btn-outline-danger mt-3" disabled="@busy" @onclick="RemovePhotoAsync">Delete the photo</button>
+            }
+        </div></div>
+    </div>
+</div>
+
+@code {
+    [CascadingParameter] private Task<AuthenticationState> AuthState { get; set; } = null!;
+
+    private List<VoiceHire.Domain.Entities.Organization>? organizations;
+    private Guid organizationId;
+    private InterviewerLook look = InterviewerLook.Default;
+    private string userId = "";
+    private bool speaking, busy, hasPermission, messageIsError;
+    private string? message;
+
+    protected override async Task OnInitializedAsync()
+    {
+        userId = (await AuthState).User.GetUserId();
+        var found = await RunAsync(s => s.AdminOrganizationsAsync(userId, CancellationToken.None));
+        if (found.Count > 0) await LoadAsync(found[0].Id);
+        organizations = found;
+    }
+
+    private async Task LoadAsync(Guid id)
+    {
+        organizationId = id;
+        look = await RunAsync(s => s.GetAsync(id, CancellationToken.None));
+    }
+
+    private async Task OnOrganizationChangedAsync(ChangeEventArgs e)
+    {
+        message = null;
+        await LoadAsync(Guid.Parse((string)e.Value!));
+    }
+
+    private Task SaveAsync() => ChangeAsync("Saved. Candidates see this from their next interview page.",
+        async s => { await s.SaveLookAsync(userId, organizationId, look, CancellationToken.None); return true; });
+
+    private async Task UploadAsync(InputFileChangeEventArgs e)
+    {
+        var unsaved = look;
+        await ChangeAsync("Photo added. Candidates now see the photo.", async s =>
+        {
+            if (e.File.ContentType is not ("image/jpeg" or "image/png")) throw new ArgumentException("Upload a JPG or PNG photo.");
+            // Blazor's resizing never answers for a file the browser can't open, so check first and limit the wait.
+            var start = new byte[8];
+            await using (var original = e.File.OpenReadStream(long.MaxValue))
+                await original.ReadAtLeastAsync(start, start.Length, throwOnEndOfStream: false);
+            if (!PhotoCleaner.LooksLikePhoto(start)) throw new ArgumentException("This isn't a JPG or PNG photo. Try another one.");
+
+            // The browser shrinks and turns the photo the right way up; the server still checks and cleans what arrives.
+            var small = await e.File.RequestImageFileAsync(e.File.ContentType, 800, 800).AsTask().WaitAsync(TimeSpan.FromSeconds(15));
+            if (small.Size > PhotoCleaner.MaxBytes) throw new ArgumentException("The photo is too large. Try a JPG.");
+            await using var stream = small.OpenReadStream(PhotoCleaner.MaxBytes);
+            using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy);
+            await s.SavePhotoAsync(userId, organizationId, copy.ToArray(), hasPermission, CancellationToken.None);
+            return true;
+        });
+        if (!messageIsError) { look = unsaved with { UsePhoto = true, PhotoUrl = look.PhotoUrl }; hasPermission = false; }
+    }
+
+    private Task RemovePhotoAsync() => ChangeAsync("Photo deleted. Candidates see the drawn interviewer.",
+        async s => { await s.RemovePhotoAsync(userId, organizationId, CancellationToken.None); return true; });
+
+    private async Task ChangeAsync(string done, Func<InterviewerProfileService, Task<bool>> change)
+    {
+        busy = true;
+        message = null;
+        try
+        {
+            await RunAsync(change);
+            await LoadAsync(organizationId);
+            (message, messageIsError) = (done, false);
+        }
+        catch (Exception ex)
+        {
+            if (ex is not ArgumentException) Logger.LogWarning(ex, "Changing the interviewer failed");
+            (message, messageIsError) = (ex is ArgumentException ? ex.Message : ex is TimeoutException ? "This photo couldn't be opened. Try another one." : "That didn't work. Try again, or try another photo.", true);
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    /// <summary>Each action gets its own scope, so a failed save can't affect the next one.</summary>
+    private async Task<T> RunAsync<T>(Func<InterviewerProfileService, Task<T>> action)
+    {
+        using var scope = ScopedServices.GetRequiredService<IServiceScopeFactory>().CreateScope();
+        return await action(scope.ServiceProvider.GetRequiredService<InterviewerProfileService>());
+    }
+
+    private RenderFragment Choice<T>(string id, string label, T value, Action<T> set) where T : struct, Enum => @<div class="col-6">
+        <label class="form-label" for="@id">@label</label>
+        <select id="@id" class="form-select" value="@value" @onchange="@(e => set(Enum.Parse<T>((string)e.Value!)))">
+            @foreach (var option in Enum.GetValues<T>()) { <option value="@option">@option</option> }
+        </select>
+    </div>;
+}

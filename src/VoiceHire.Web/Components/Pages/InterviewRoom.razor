@@ -80,7 +80,7 @@
     {
         <div class="chat @(freeVoice ? "chat-spoken" : "chat-typed")">
             <div class="speaker @(ChatAvatarState == "speaking" ? "speaking" : "")">
-                <InterviewerAvatar State="@ChatAvatarState" />
+                <InterviewerAvatar State="@ChatAvatarState" Look="look" />
                 @if (freeVoice)
                 {
                     <div role="status">@SpeechText</div>
@@ -138,8 +138,7 @@
     <div class="stage @(state == RoomState.Ready || textMode ? "d-none" : "")">
         <div class="speakers">
             <div class="speaker @(interviewerSpeaking ? "speaking" : "")">
-                @if (!textMode) { <InterviewerAvatar State="@(interviewerSpeaking ? "speaking" : state == RoomState.Live ? "listening" : "idle")" /> }
-                <div>Interviewer</div>
+                @if (!textMode) { <InterviewerAvatar State="@(interviewerSpeaking ? "speaking" : state == RoomState.Live ? "listening" : "idle")" Look="look" /> }
             </div>
             <div class="speaker @(candidateSpeaking ? "speaking" : "")">
                 <canvas class="mic-meter" width="160" height="48" @ref="meterCanvas"></canvas>
@@ -199,6 +198,7 @@
     private string speechMode = "thinking";
     private int talkRun;
     private bool talking;
+    private InterviewerLook look = InterviewerLook.Default;
     private DotNetObjectReference<InterviewRoom>? selfRef;
 
     private InterviewOrchestrator Orchestrator => ScopedServices.GetRequiredService<InterviewOrchestrator>();
@@ -221,6 +221,7 @@
             return;
         }
 
+        look = await ScopedServices.GetRequiredService<InterviewerProfileService>().GetAsync(session.OrganizationId, CancellationToken.None);
         questionNumber = session.Turns.Count;
         category = session.CurrentTurn?.Category;
         Events.QuestionAdvancedRaised += OnQuestionAdvanced;

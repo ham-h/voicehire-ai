@@ -57,3 +57,9 @@ public enum AnswerSignal
     Weak,
     NoAnswer
 }
+
+// The interviewer's look. The first value of each is the default drawing.
+public enum SkinTone { Medium, Light, Fair, Tan, Brown, Deep }
+public enum HairStyle { Short, Long, Bun, Bald, Headscarf }
+public enum HairColor { Brown, Black, Blonde, Red, Grey }
+public enum ClothesColor { Navy, Charcoal, Green, Burgundy, Teal }

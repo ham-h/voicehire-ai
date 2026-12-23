@@ -15,6 +15,7 @@ public interface IAppDbContext
     DbSet<TurnAssessment> TurnAssessments { get; }
     DbSet<InterviewReport> InterviewReports { get; }
     DbSet<AuditEvent> AuditEvents { get; }
+    DbSet<InterviewerProfile> InterviewerProfiles { get; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

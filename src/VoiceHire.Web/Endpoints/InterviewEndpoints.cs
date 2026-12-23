@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using VoiceHire.Application.Abstractions;
+using VoiceHire.Application.Interviewers;
 using VoiceHire.Application.Interviews;
 using VoiceHire.Application.Reviews;
 using VoiceHire.Domain.Entities;
@@ -31,6 +32,15 @@ public static class InterviewEndpoints
                 .Where(t => t.IsPublished && orgIds.Contains(t.OrganizationId))
                 .Select(t => new TemplateDto(t.Id, t.Title, t.Role, t.Description, t.MaxQuestions, t.MaxDurationMinutes))
                 .ToListAsync(ct);
+        });
+
+        api.MapGet("/interviewer-photo/{organizationId:guid}", async (Guid organizationId, ClaimsPrincipal user, HttpResponse response, InterviewerProfileService profiles, CancellationToken ct) =>
+        {
+            if (await profiles.GetPhotoAsync(user.GetUserId(), organizationId, ct) is not { } photo) return Results.NotFound();
+            // The address changes with each upload, so the browser can keep its own copy for a while.
+            response.Headers.CacheControl = "private, max-age=3600";
+            response.Headers.XContentTypeOptions = "nosniff";
+            return Results.Bytes(photo.Bytes, photo.ContentType);
         });
 
         api.MapPost("/interviews", async (CreateInterviewRequest body, ClaimsPrincipal user, InterviewOrchestrator orchestrator, CancellationToken ct) =>

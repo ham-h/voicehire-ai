@@ -21,9 +21,9 @@ VoiceHire.Domain          entities and pure rules: scoring formula, difficulty
 | Project | Most important classes |
 |---|---|
 | `VoiceHire.Domain` | `InterviewSession`, `InterviewTurn`, `ScoreCalculator`, `DifficultyPolicy` |
-| `VoiceHire.Application` | `InterviewOrchestrator`, `TextInterviewService`, `ReportGenerator`, `AssessmentValidator`, `QuestionImportService`, `ReviewService`, `InterviewAccess` |
+| `VoiceHire.Application` | `InterviewOrchestrator`, `TextInterviewService`, `ReportGenerator`, `AssessmentValidator`, `QuestionImportService`, `ReviewService`, `InterviewerProfileService`, `PhotoCleaner`, `InterviewAccess` |
 | `VoiceHire.Infrastructure` | `VoiceHireDbContext`, `OpenAiRealtimeProvider`, `RealtimeCallMonitor`, `GeminiApi`, `AnswerAssessmentService`, `ReportWorker`, `StaleInterviewCloser`, `SmtpMailer` |
-| `VoiceHire.Web` | `Home`, `InterviewRoom`, `Report`, `ManageQuestions`, `Reviews`, `InterviewerAvatar`, `RequestLimits`, `InterviewEndpoints`, `voice.js`, `speech.js`, `avatar.js` |
+| `VoiceHire.Web` | `Home`, `InterviewRoom`, `Report`, `ManageQuestions`, `Reviews`, `ManageInterviewer`, `InterviewerAvatar`, `DrawnInterviewer`, `RequestLimits`, `InterviewEndpoints`, `voice.js`, `speech.js`, `avatar.js` |
 | `VoiceHire.Tests` | Rules, interview flow, scoring, import, review, email and provider tests |
 
 The Application layer defines interfaces such as `ITextInterviewModel` and `IAnswerAssessmentService`. Infrastructure implements them. That is why the AI provider can change without touching the interview rules, and why tests can use a fake AI.
@@ -69,7 +69,9 @@ Candidate speaks → browser turns speech into text → TextInterviewService →
 
 ### The animated interviewer
 
-`InterviewerAvatar` is an SVG drawing that `avatar.js` moves. With OpenAI voice, the mouth follows the loudness of the real audio. The browser's own speech gives no access to its audio, so there the mouth moves on each word. In text chat it moves for a few seconds when a reply arrives. If the computer is set to reduce motion, only the mouth moves.
+`DrawnInterviewer` is an SVG drawing that `avatar.js` moves. With OpenAI voice, the mouth follows the loudness of the real audio. The browser's own speech gives no access to its audio, so there the mouth moves on each word. In text chat it moves for a few seconds when a reply arrives. If the computer is set to reduce motion, only the mouth moves.
+
+Each organization can change the drawing or show a photo (`InterviewerProfile`; no row means the default drawing). `InterviewerAvatar` decides which to show. The photo stays still and only a ring around it moves, because a talking photo would show a real person saying things they never said.
 
 ### Voice (OpenAI Realtime)
 
@@ -149,6 +151,7 @@ An interview only uses its own template's questions. To interview only from a do
 
 ```
 Organization ──< OrganizationMember >── User
+     │   └── InterviewerProfile (look and photo; no row = default)
      │
      └──< InterviewTemplate ──< Question
                 │        └────< ScoringRubric (has a version)
@@ -173,6 +176,7 @@ AuditEvent (who did what, and when)
 - **Nobody can adjust their own score**, even a reviewer.
 - **Account lockout:** 5 wrong passwords in a row lock the account for 5 minutes, which slows down password guessing. The limits are in `Program.cs`, and `Login.razor` turns them on with `lockoutOnFailure: true`.
 - **Rate limits:** 6 interview connections per 10 minutes and 20 chat messages per minute for each user, and 20 posts to login and other account forms per 5 minutes from one IP address.
+- **Interviewer photo:** only admins can add it and only members can see it. The server checks that it really is a JPEG or PNG and copies only the parts needed to draw it, which removes location, camera details and comments. It isn't sent to the AI.
 - **Uploads:** there are limits on size and length, and Word XML is read with DTDs disabled, which blocks a known XML attack (XXE).
 - **Privacy:** the app stores answers as text, not audio, and asks for consent first. Answers are sent to the AI provider, so the provider's data terms matter before using it with outside candidates.
 - **Fairness:** accent, fluency, spelling and confidence are never marked. The report says it is a coaching signal, not a hiring decision.

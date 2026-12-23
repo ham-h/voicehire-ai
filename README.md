@@ -20,6 +20,10 @@ These show the real pages with made-up sample data; the interviewer's messages a
 
 ![Reviews page listing interviews with their status and scores](docs/images/reviews.png)
 
+**Some of the interviewer looks an admin can choose**
+
+![Six drawn interviewers with different hair, skin, clothes and glasses](docs/images/interviewers.png)
+
 ## Highlights
 
 - **The server runs the interview, not the AI.** The model has to ask for each question through a tool call, and C# code chooses the question and enforces the question and time limits.
@@ -28,7 +32,7 @@ These show the real pages with made-up sample data; the interviewer's messages a
 - **API keys never reach the browser**, even for live voice.
 - **Switchable AI provider** (OpenAI or Gemini) for text chat, scoring and question import, with fallback models when Gemini is busy.
 - **Free voice mode** using the browser's own speech recognition and voice, with no paid key.
-- **Drawn, animated interviewer** in every mode.
+- **Drawn, animated interviewer** in every mode. Admins can change its look, or show a still photo instead. The photo is never animated, and the label always says "AI interviewer".
 - **Human review:** reviewers enter their own score and notes. The AI's score is kept, and the page shows how far the two are apart.
 - **Question import** from PDF, Word or text files, with nothing saved until a reviewer approves it.
 
@@ -44,6 +48,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how it works.
 | Free voice interview | Built; checked in the browser with simulated speech, **not yet with a real microphone** |
 | Animated interviewer | Working. A drawing, not photoreal; its mouth movement is approximate except with OpenAI voice |
 | Voice interview (OpenAI Realtime) | Built, but **not yet run against the live API** |
+| Interviewer page (drawn look or photo) | Working, unit tested and checked in the browser |
 | Reviews page, Retry scoring, closing of unfinished interviews | Working, unit tested and checked in the browser |
 | Password-reset and confirmation emails | Built and tested against a fake mail server; needs SMTP settings |
 

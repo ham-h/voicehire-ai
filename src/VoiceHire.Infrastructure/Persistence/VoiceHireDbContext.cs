@@ -19,6 +19,7 @@ public class VoiceHireDbContext(DbContextOptions<VoiceHireDbContext> options)
     public DbSet<TurnAssessment> TurnAssessments => Set<TurnAssessment>();
     public DbSet<InterviewReport> InterviewReports => Set<InterviewReport>();
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+    public DbSet<InterviewerProfile> InterviewerProfiles => Set<InterviewerProfile>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -36,6 +37,19 @@ public class VoiceHireDbContext(DbContextOptions<VoiceHireDbContext> options)
             e.HasIndex(x => x.UserId);
             e.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
             e.Property(x => x.Role).HasConversion<string>().HasMaxLength(20);
+        });
+
+        builder.Entity<InterviewerProfile>(e =>
+        {
+            e.HasKey(x => x.OrganizationId);
+            e.HasOne<Organization>().WithOne().HasForeignKey<InterviewerProfile>(x => x.OrganizationId);
+            e.Property(x => x.Name).HasMaxLength(60);
+            e.Property(x => x.Skin).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Hair).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.HairColor).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Clothes).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.PhotoContentType).HasMaxLength(20);
+            e.Property(x => x.UpdatedBy).HasMaxLength(450);
         });
 
         builder.Entity<InterviewTemplate>(e =>
